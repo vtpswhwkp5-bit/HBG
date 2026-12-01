@@ -1,9 +1,10 @@
-// 到 Firebase 主控台 → 專案設定 → 你的應用程式（網頁）複製 firebaseConfig，整段貼上取代下面
+// Firebase 專案：game-ba6c0（網頁用的設定，可以公開）
 export const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  projectId: "YOUR_PROJECT",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "YOUR_APP_ID"
+  apiKey: "AIzaSyAehNH_jVop8FZhui8ljXqWrDtZ0nYidQw",
+  authDomain: "game-ba6c0.firebaseapp.com",
+  projectId: "game-ba6c0",
+  storageBucket: "game-ba6c0.firebasestorage.app",
+  messagingSenderId: "930500941859",
+  appId: "1:930500941859:web:a6043d22b739941a453996",
+  measurementId: "G-ZBYFY7PHLM"
 };
