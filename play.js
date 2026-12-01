@@ -37,6 +37,7 @@ function joinForm() {
       else await setDoc(ref, { name: nm, score: 0, correct: 0, answered: 0, totalMs: 0, rank: 0 });
       try { localStorage.setItem("hb_name", nm); sent = +(sessionStorage.getItem("hb_sent_" + pin) ?? -1); } catch (e) { }
       document.getElementById("me").textContent = nm;
+      keepAwake();
       onSnapshot(doc(db, "games", pin), d => { game = d.data() || {}; render(); });
       onSnapshot(ref, d => { me = d.data(); render(); });
     } catch (x) { er.textContent = "加入失敗：" + x.message; }
@@ -129,3 +130,8 @@ async function scanPin(onPin) {
     requestAnimationFrame(tick);
   })();
 }
+
+/* 手機螢幕不要自動休眠，避免斷線漏題 */
+let lock = null;
+async function keepAwake() { try { if (navigator.wakeLock && !lock) { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => lock = null); } } catch (e) { } }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && pin) keepAwake(); });

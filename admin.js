@@ -58,7 +58,7 @@ $("out").onclick = async () => { if (gstate === "question" || gstate === "reveal
   sessionStorage.removeItem("hb_pin"); location.reload(); };
 
 /* ---------- 主持遊戲 ---------- */
-let pin, gref, qs = [], players = {}, qi = -1, answers = {}, offAns = null, offPl = null, tick = 0, revealed = true, gstate = "none";
+let pin, gref, qs = [], players = {}, qi = -1, answers = {}, offAns = null, offPl = null, offG = null, tick = 0, revealed = true, gstate = "none", asking = false, qAtMs = null;
 const count = () => Object.keys(players).length;
 const lim = i => Math.max(5, +qs[i].t || 20) * 1000;
 
@@ -97,6 +97,8 @@ async function openRoom() {
 function listenPlayers() {
   $("pinbox").innerHTML = `PIN <b>${pin}</b>`;
   offPl && offPl();
+  offG && offG();
+  offG = onSnapshot(gref, d => { const g = d.data(); if (g && g.q === qi && g.qAt) qAtMs = g.qAt.toMillis(); }, () => { });
   offPl = onSnapshot(collection(gref, "players"), s => {
     players = {}; s.forEach(d => players[d.id] = d.data());
     if (gstate === "lobby") renderNames();
@@ -130,31 +132,90 @@ function renderNames() {
   $("names").innerHTML = Object.values(players).map(p => `<span>${esc(p.name)}</span>`).join("");
 }
 
+/* ---------- 心跳背景音：時間越少，心跳越快 ---------- */
+let ac = null, muted = false, hbTimer = 0, hbEnd = 0, hbTotal = 1;
+function audio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === "suspended") ac.resume(); } catch (e) { } return ac; }
+function tone(f, d = .08, v = .1) { if (muted || !audio()) return; try { const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, n); g.gain.exponentialRampToValueAtTime(.0001, n + d); o.connect(g).connect(ac.destination); o.start(n); o.stop(n + d + .02); } catch (e) { } }
+function thump(at, vol) {
+  // 一聲低沉的「咚」：低頻正弦波，音高快速下降
+  const o = ac.createOscillator(), g = ac.createGain(), f = ac.createBiquadFilter();
+  f.type = "lowpass"; f.frequency.value = 180;
+  o.frequency.setValueAtTime(95, at); o.frequency.exponentialRampToValueAtTime(42, at + .16);
+  g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + .012); g.gain.exponentialRampToValueAtTime(.0001, at + .2);
+  o.connect(f).connect(g).connect(ac.destination); o.start(at); o.stop(at + .22);
+}
+function heartStart(sec) {
+  heartStop(); hbEnd = Date.now() + sec * 1000; hbTotal = sec * 1000;
+  const beat = () => {
+    const left = hbEnd - Date.now(); if (left <= 0) return;
+    const k = 1 - left / hbTotal;                      // 0 → 1
+    const bpm = 66 + 104 * k * k + (left < 5000 ? 20 : 0); // 66 → 約 190 bpm
+    if (!muted && audio()) { const t = ac.currentTime + .02, v = .55 + .35 * k; thump(t, v); thump(t + Math.min(.2, 22 / bpm), v * .7); }
+    const hd = document.querySelector("header h1 span"), tm = $("tm");
+    hd && hd.animate([{ transform: "scale(1.35)" }, { transform: "scale(1)" }], 220);
+    tm && tm.animate([{ transform: "scale(1.12)" }, { transform: "scale(1)" }], 200);
+    hbTimer = setTimeout(beat, 60000 / bpm);
+  };
+  beat();
+}
+function heartStop() { clearTimeout(hbTimer); hbTimer = 0; }
+function flatline() { if (muted || !audio()) return; const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime; o.frequency.value = 880; g.gain.setValueAtTime(.12, n); g.gain.setValueAtTime(.12, n + .9); g.gain.linearRampToValueAtTime(0, n + 1); o.connect(g).connect(ac.destination); o.start(n); o.stop(n + 1.05); }
+const mb = document.createElement("button"); mb.className = "tab"; mb.textContent = "音效 開";
+mb.onclick = () => { muted = !muted; mb.textContent = muted ? "音效 關" : "音效 開"; if (!muted) audio(); };
+$("nav").insertBefore(mb, $("out"));
+
+/* 螢幕不要自動變暗／休眠（避免計時中斷） */
+let lock = null;
+async function keepAwake() { try { if (navigator.wakeLock && !lock) { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => lock = null); } } catch (e) { } }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); });
+
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
 async function ask(i) {
-  qi = i; revealed = false; answers = {}; gstate = "question";
+  if (asking) return; asking = true;            // 防止連按「下一題」跳題
+  audio(); keepAwake();
+  qi = i; revealed = false; answers = {}; gstate = "question"; qAtMs = null;
   const q = qs[i], sec = lim(i) / 1000;
-  try { await updateDoc(gref, { state: "question", q: i, text: q.q, opts: q.o, ecg: q.ecg || null, limit: sec, qAt: serverTimestamp(), ans: null, counts: null }); }
-  catch (e) { return fail(H, e); }
   H.innerHTML = `<div class="qhead"><span>第 ${i + 1} / ${qs.length} 題</span><span id="acnt">0 / ${count()} 人已作答</span><span class="timer" id="tm">${sec}</span></div>
     ${q.ecg ? ecgSVG(q.ecg) : ""}<div class="qt">${esc(q.q)}</div>
     <div class="opts">${q.o.map((o, k) => `<div class="opt c${k}"><i>${SHAPES[k]}</i>${esc(o)}</div>`).join("")}</div>
-    <div class="ctl"><button class="ghost" id="rv">提早公布答案</button></div>`;
-  $("rv").onclick = reveal;
+    <div class="ctl"><button class="ghost" id="rv" disabled>提早公布答案</button><span class="hint" id="net">送出題目中…</span></div>`;
+  // 送出題目，網路慢時自動重試
+  for (let tries = 0; ; tries++) {
+    try { await withTimeout(updateDoc(gref, { state: "question", q: i, text: q.q, opts: q.o, ecg: q.ecg || null, limit: sec, qAt: serverTimestamp(), ans: null, counts: null }), 8000); break; }
+    catch (e) {
+      if (e.message !== "timeout" && tries >= 2) { asking = false; return fail(H, e); }
+      const n = $("net"); if (n) n.textContent = "網路較慢，重新送出中…";
+      if (e.message === "timeout") break;         // 寫入已排隊，Firestore 會自動送達
+    }
+  }
+  asking = false;
+  const n = $("net"); if (n) n.textContent = "";
+  $("rv").disabled = false; $("rv").onclick = reveal;
   offAns && offAns();
   offAns = onSnapshot(query(collection(gref, "answers"), where("q", "==", i)), s => {
     s.forEach(d => answers[d.id] = d.data());
     const a = $("acnt"); if (a) a.textContent = `${Object.keys(answers).length} / ${count()} 人已作答`;
     if (count() && Object.keys(answers).length >= count()) setTimeout(reveal, 800);
-  });
+  }, () => { });
   const end = Date.now() + sec * 1000; clearInterval(tick);
-  tick = setInterval(() => { const left = Math.ceil((end - Date.now()) / 1000), t = $("tm"); if (t) { t.textContent = Math.max(0, left); t.style.color = left <= 5 ? "var(--heart)" : ""; } if (left <= 0) reveal(); }, 200);
+  heartStart(sec);
+  tick = setInterval(() => {
+    const left = Math.ceil((end - Date.now()) / 1000), t = $("tm");
+    if (t) { t.textContent = Math.max(0, left); t.style.color = left <= 5 ? "var(--heart)" : ""; }
+    if (left <= 0) { flatline(); reveal(); }
+  }, 200);
 }
 
 async function reveal() {
-  if (revealed) return; revealed = true; clearInterval(tick); offAns && offAns(); offAns = null;
+  if (revealed) return; revealed = true; clearInterval(tick); heartStop(); offAns && offAns(); offAns = null;
+  const t = $("tm"); if (t) t.textContent = "0";
+  const rv = $("rv"); if (rv) { rv.disabled = true; rv.textContent = "計分中…"; }
   const q = qs[qi], L = lim(qi);
-  const g = await getDoc(gref);
-  const qAt = g.data().qAt?.toMillis?.() ?? Date.now();
+  // 題目開始的伺服器時間：優先用即時監聽到的值，拿不到才查一次，再不行用最早作答時間推估
+  let qAt = qAtMs;
+  if (qAt == null) { try { const g = await withTimeout(getDoc(gref), 4000); qAt = g.data().qAt?.toMillis?.() ?? null; } catch (e) { } }
+  if (qAt == null) { const ts = Object.values(answers).filter(a => a.at).map(a => a.at.toMillis()); qAt = ts.length ? Math.min(...ts) - 300 : 0; }
   const counts = q.o.map(() => 0), res = {};
   for (const a of Object.values(answers)) {
     if (!a.at || !(a.choice >= 0 && a.choice < q.o.length)) continue;
@@ -169,14 +230,21 @@ async function reveal() {
     const r = res[id];
     return { id, name: p.name, r, score: (p.score || 0) + (r?.pts || 0), correct: (p.correct || 0) + (r?.ok ? 1 : 0), answered: (p.answered || 0) + (r ? 1 : 0), totalMs: (p.totalMs || 0) + (r ? r.ms : 0) };
   }).sort((a, b) => b.score - a.score || a.totalMs - b.totalMs);
-  try {
-    for (let s = 0; s < list.length; s += 400) {
-      const b = writeBatch(db);
-      list.slice(s, s + 400).forEach((p, j) => b.update(doc(gref, "players", p.id), { score: p.score, correct: p.correct, answered: p.answered, totalMs: p.totalMs, rank: s + j + 1, last: { q: qi, ok: !!p.r?.ok, pts: p.r?.pts || 0, ms: p.r?.ms ?? null, choice: p.r ? p.r.choice : null } }));
-      await b.commit();
-    }
-    await updateDoc(gref, { state: "reveal", ans: q.a, counts });
-  } catch (e) { return fail(H, e); }
+  // 寫入分數（網路慢時不會卡住畫面：寫入會排隊，Firestore 連上後自動送出）
+  const writes = [];
+  for (let s = 0; s < list.length; s += 400) {
+    const b = writeBatch(db);
+    list.slice(s, s + 400).forEach((p, j) => b.update(doc(gref, "players", p.id), { score: p.score, correct: p.correct, answered: p.answered, totalMs: p.totalMs, rank: s + j + 1, last: { q: qi, ok: !!p.r?.ok, pts: p.r?.pts || 0, ms: p.r?.ms ?? null, choice: p.r ? p.r.choice : null } }));
+    b.update(gref, { state: "reveal", ans: q.a, counts });
+    writes.push(b.commit());
+  }
+  if (!list.length) writes.push(updateDoc(gref, { state: "reveal", ans: q.a, counts }));
+  // 先在本機更新分數，畫面不用等網路
+  list.forEach((p, j) => { if (players[p.id]) Object.assign(players[p.id], { score: p.score, correct: p.correct, answered: p.answered, totalMs: p.totalMs, rank: j + 1 }); });
+  try { await withTimeout(Promise.all(writes), 6000); }
+  catch (e) {
+    if (e.message !== "timeout") { revealed = false; const r = $("rv"); if (r) { r.disabled = false; r.textContent = "計分失敗，按這裡重試"; } return; }
+  }
   gstate = "reveal";
   const last = qi >= qs.length - 1, top = list.slice(0, 3), n = count();
   const nOk = Object.values(res).filter(r => r.ok).length, rate = n ? Math.round(nOk / n * 100) : 0;
@@ -185,7 +253,7 @@ async function reveal() {
   <div class="board"><div class="rate"><span>這題答對率</span><b>${rate}%</b><small>${nOk} / ${n} 人答對</small></div>
   <h3>目前前三名</h3>${top.map((p, i) => `<div class="row top${i + 1}"><span class="r">${i + 1}</span>${esc(p.name)}<span class="s">${p.score}</span></div>`).join("") || '<p class="mute">還沒有玩家</p>'}</div></div>
   <div class="ctl"><button class="go" id="nx">${last ? "公布成績" : "下一題"}</button></div>`;
-  $("nx").onclick = () => last ? announce() : ask(qi + 1);
+  $("nx").onclick = e => { e.currentTarget.disabled = true; last ? announce() : ask(qi + 1); };
 }
 
 function resume() {
@@ -198,8 +266,6 @@ function resume() {
 const ranked = () => Object.values(players).sort((a, b) => (b.score || 0) - (a.score || 0) || (a.totalMs || 0) - (b.totalMs || 0));
 
 /* ---------- 公布成績動畫 ---------- */
-let ac = null;
-function tone(f, d = .08, v = .1) { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, n); g.gain.exponentialRampToValueAtTime(.0001, n + d); o.connect(g).connect(ac.destination); o.start(n); o.stop(n + d + .02); } catch (e) { } }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -262,7 +328,7 @@ async function finish() {
   ${list.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.name)}</td><td class="n">${p.score || 0}</td><td class="n">${p.correct || 0}/${N}</td><td class="n">${Math.round((p.correct || 0) / N * 100)}%</td><td class="n">${p.answered ? (p.totalMs / p.answered / 1000).toFixed(2) : "-"}</td></tr>`).join("")}
   </tbody></table></div>
   <div class="ctl"><button class="go" id="nw">回到主持首頁</button></div>`;
-  $("nw").onclick = () => { offPl && offPl(); hostHome(); };
+  $("nw").onclick = () => { offPl && offPl(); offG && offG(); hostHome(); };
 }
 
 /* ---------- 題目管理 ---------- */
