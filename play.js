@@ -13,10 +13,13 @@ try {
 function joinForm() {
   let name = ""; try { name = localStorage.getItem("hb_name") || ""; } catch (e) { }
   v.innerHTML = `<form class="card" id="f"><h2>我要參賽</h2>
-    ${pin ? `<p class="mute">遊戲 PIN：${esc(pin)}</p>` : `<label>遊戲 PIN（看大螢幕）<input id="pn" inputmode="numeric" maxlength="6" required></label>`}
+    ${pin ? `<p class="mute">遊戲 PIN：${esc(pin)}</p>` : `<label>遊戲 PIN（看大螢幕）<input id="pn" inputmode="numeric" maxlength="6" required></label>
+       <button type="button" class="scanbtn" id="scan">掃描 PIN 的 QR code</button>`}
     <label>你的名字<input id="nm" maxlength="12" required autocomplete="nickname" value="${esc(name)}"></label>
     <button class="go" style="width:100%">加入</button><p class="err" id="er"></p>
     <p class="hint" style="margin-top:18px">主持人請由此進入：<a href="admin.html">管理員登入</a></p></form>`;
+  const sb = document.getElementById("scan");
+  if (sb) sb.onclick = () => scanPin(code => { document.getElementById("pn").value = code; document.getElementById("nm").focus(); });
   document.getElementById("f").onsubmit = async e => {
     e.preventDefault();
     const nm = document.getElementById("nm").value.trim().slice(0, 12), er = document.getElementById("er");
@@ -74,4 +77,55 @@ async function answer(k) {
   } catch (e) {
     if (game.state === "question" && game.q === q) { sent = -1; err = "送出失敗，可能已經超時，請再試一次"; render(); }
   }
+}
+
+/* ---------- 掃描 PIN 的 QR code（用手機相機） ---------- */
+let jsqrLoading = null;
+function loadJsQR() {
+  if (window.jsQR) return Promise.resolve();
+  return jsqrLoading ||= new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+    s.onload = res; s.onerror = () => { jsqrLoading = null; rej(new Error("掃描元件載入失敗")); };
+    document.head.appendChild(s);
+  });
+}
+function parsePin(text) {
+  const t = String(text).trim();
+  const m = t.match(/[?&]pin=(\d{6})/) || t.match(/^(\d{6})$/);
+  return m ? m[1] : null;
+}
+async function scanPin(onPin) {
+  const box = document.createElement("div");
+  box.className = "scanner";
+  box.innerHTML = `<div class="scanwrap"><video playsinline muted></video><div class="frame"></div></div>
+    <p class="scanmsg">把大螢幕上「步驟 2」的 QR code 對準框框</p><button type="button" class="ghost">取消</button>`;
+  document.body.appendChild(box);
+  const video = box.querySelector("video"), msg = box.querySelector(".scanmsg"), cv = document.createElement("canvas"), ctx = cv.getContext("2d", { willReadFrequently: true });
+  let stream = null, alive = true;
+  const close = () => { alive = false; stream && stream.getTracks().forEach(t => t.stop()); box.remove(); };
+  box.querySelector("button").onclick = close;
+  try {
+    await loadJsQR();
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    if (!alive) return close();
+    video.srcObject = stream; await video.play();
+  } catch (e) {
+    msg.textContent = e.name === "NotAllowedError" ? "相機權限被拒絕，請直接輸入 PIN" : "無法開啟相機，請直接輸入 PIN";
+    return;
+  }
+  (function tick() {
+    if (!alive) return;
+    if (video.readyState >= 2 && video.videoWidth) {
+      const w = Math.min(640, video.videoWidth), h = Math.round(w * video.videoHeight / video.videoWidth);
+      cv.width = w; cv.height = h; ctx.drawImage(video, 0, 0, w, h);
+      const r = window.jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "dontInvert" });
+      if (r && r.data) {
+        const p = parsePin(r.data);
+        if (p) { if (navigator.vibrate) navigator.vibrate(80); close(); onPin(p); return; }
+        msg.textContent = "這不是遊戲 PIN，請掃「步驟 2」的 QR code";
+      }
+    }
+    requestAnimationFrame(tick);
+  })();
 }

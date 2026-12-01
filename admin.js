@@ -103,15 +103,21 @@ function listenPlayers() {
     const a = $("acnt"); if (a) a.textContent = `${Object.keys(answers).length} / ${count()} 人已作答`;
   });
 }
-const joinUrl = () => new URL("./", location.href).href + "?pin=" + pin;
+const siteUrl = () => new URL("./", location.href).href;
 
 function lobby() {
   gstate = "lobby";
-  H.innerHTML = `<section class="lobby"><div class="qr" id="qr"></div><div>
-    <p class="mute">手機掃 QR code 加入，或打開下面網址輸入 PIN</p><p class="url">${esc(joinUrl())}</p>
+  H.innerHTML = `<section class="lobby2">
+    <div class="qrs">
+      <figure><div class="step">步驟 1</div><div class="qr" id="qr1"></div><figcaption>用手機相機掃描，打開遊戲網站</figcaption></figure>
+      <figure><div class="step">步驟 2</div><div class="qr" id="qr2"></div><figcaption>在網站按「掃描 PIN」掃這個<br>或輸入 PIN <b class="bigpin">${pin}</b></figcaption></figure>
+    </div>
+    <p class="url">${esc(siteUrl())}</p>
     <h2><span id="cnt">0</span> 人已加入</h2><div class="names" id="names"></div>
-    <div class="ctl"><button class="go" id="start">開始遊戲</button><span class="hint">建議 50 人以內</span></div></div></section>`;
-  new QRCode($("qr"), { text: joinUrl(), width: 300, height: 300 });
+    <div class="ctl"><button class="go" id="start">開始遊戲</button><span class="hint">建議 50 人以內</span></div></section>`;
+  const sz = Math.min(280, Math.floor((innerWidth - 120) / 2));
+  new QRCode($("qr1"), { text: siteUrl(), width: sz, height: sz });
+  new QRCode($("qr2"), { text: pin, width: sz, height: sz });
   $("start").onclick = () => {
     if (!count() && !$("start").dataset.sure) { $("start").dataset.sure = 1; $("start").textContent = "還沒有人加入，再按一次強制開始"; return; }
     ask(0);

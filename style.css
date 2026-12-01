@@ -96,3 +96,19 @@ textarea{display:block;width:100%;margin-top:6px;font:inherit;font-size:18px;pad
 @keyframes slidein{from{transform:translateY(-16px);opacity:0}}
 #fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:5}
 @media(prefers-reduced-motion:reduce){.slot.win .nm,.rest .row{animation:none}.slot .bar{transition:none}}
+
+/* v4: 兩個 QR code、掃描 PIN */
+.lobby2{text-align:center}
+.qrs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;max-width:860px;margin:0 auto}
+.qrs figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.qrs .step{background:var(--heart);color:#fff;font-weight:900;padding:2px 14px;border-radius:99px}
+.qrs figcaption{font-size:18px;line-height:1.4}
+.bigpin{display:block;font-size:44px;letter-spacing:.08em;color:#ffd34d}
+.lobby2 .names{justify-content:center}.lobby2 .ctl{justify-content:center}
+.scanbtn{width:100%;background:var(--panel);border:1px solid var(--line);margin-bottom:6px;font-weight:700}
+.scanner{position:fixed;inset:0;z-index:20;background:#000e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}
+.scanwrap{position:relative;width:min(90vw,420px);aspect-ratio:1;border-radius:18px;overflow:hidden;background:#000}
+.scanwrap video{width:100%;height:100%;object-fit:cover}
+.scanwrap .frame{position:absolute;inset:14%;border:4px solid #ffd34d;border-radius:14px;box-shadow:0 0 0 999px #0006}
+.scanmsg{color:#fff;text-align:center;max-width:420px;margin:0}
+@media(max-width:700px){.qrs{grid-template-columns:minmax(0,1fr)}}
